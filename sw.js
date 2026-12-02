@@ -1,6 +1,6 @@
 // Service worker do Nossa Lista.
 // Ao publicar uma nova versão, aumente o número em VERSION.
-const VERSION = 'nossa-lista-v1.1.0';
+const VERSION = 'nossa-lista-v1.2.0';
 const SHELL = [
   './',
   './index.html',
