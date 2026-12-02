@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// Regras de segurança do Nossa Lista.
+// Só os e-mails listados abaixo conseguem ler ou gravar dados.
+// IMPORTANTE: escreva os e-mails em letras minúsculas.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isMember() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() in [
+          'seu-email@exemplo.com',
+          'email-da-esposa@exemplo.com'
+        ];
+    }
+
+    // categories, items, purchases (e leitura de receipts)
+    match /households/{householdId}/{collection}/{docId} {
+      allow read: if isMember();
+      allow write: if isMember() && collection != 'receipts';
+    }
+
+    // Fotos de notas: limita o tamanho (~950 KB) para caber no documento.
+    match /households/{householdId}/receipts/{purchaseId} {
+      allow delete: if isMember();
+      allow create, update: if isMember()
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 950000;
+    }
+  }
+}
