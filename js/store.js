@@ -91,7 +91,7 @@ async function createFirebaseStore(config, hid) {
 function createDemoStore() {
   const KEY = 'nl-demo-db';
   const RKEY = 'nl-demo-receipt:';
-  const COLLS = ['categories', 'items', 'purchases'];
+  const COLLS = ['categories', 'items', 'purchases', 'lists'];
   let db;
   try { db = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { db = {}; }
   for (const c of COLLS) db[c] = db[c] || {};

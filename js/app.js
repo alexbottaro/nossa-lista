@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import { compressImage } from './image.js';
 import { icon, LOGO } from './icons.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const GOOGLE_G = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 
 const DEFAULT_CATEGORIES = [
@@ -20,6 +20,9 @@ const DEFAULT_CATEGORIES = [
   ['limpeza', 'Limpeza', '🧽'],
   ['bebe', 'Bebê', '🍼'],
 ];
+const DEFAULT_LIST = { id: 'mercado', name: 'Mercado', emoji: '🛒', order: 0 };
+const LIST_EMOJIS = ['🛒', '🎄', '🎁', '👶', '🍼', '🧸', '🎂', '🎉', '🏠', '💊', '🐶', '🏖️', '🍖', '🍷', '🧳', '📚', '🛠️', '🌿', '❤️', '📦'];
+const LIST_SUGGESTIONS = [['🎄', 'Natal'], ['👶', 'Benício'], ['🎂', 'Aniversário'], ['💊', 'Farmácia'], ['🏠', 'Casa']];
 const EMOJIS = ['🍎', '🍌', '🥬', '🥕', '🥩', '🍗', '🐟', '🧀', '🥛', '🥚', '🥖', '🥫', '🍝', '🍚', '🧃', '🥤', '🍺', '🍷', '☕', '🍫', '🧊', '🧴', '🧼', '🧽', '🧻', '🍼', '🐶', '🐱', '💊', '🌿', '🏠', '📦'];
 
 // ---------------------------------------------------------------- helpers
@@ -64,9 +67,11 @@ const state = {
   search: '',
   collapsed: new Set(LS.get('collapsed', [])),
   categories: [],
+  lists: [],
+  listId: LS.get('listId', 'mercado'),
   items: [],
   purchases: [],
-  loaded: { categories: false, items: false, purchases: false },
+  loaded: { categories: false, items: false, purchases: false, lists: false },
   month: currentMonth(),
   year: new Date().getFullYear(),
   comprasView: LS.get('comprasView', 'mes'),
@@ -77,6 +82,7 @@ const state = {
 let store;
 let unsubs = [];
 let seeded = false;
+let listsSeeded = false;
 let shellMounted = false;
 
 // ---------------------------------------------------------------- boot
@@ -123,7 +129,7 @@ function registerServiceWorker() {
 // ---------------------------------------------------------------- data
 function startData() {
   stopData();
-  state.loaded = { categories: false, items: false, purchases: false };
+  state.loaded = { categories: false, items: false, purchases: false, lists: false };
   const onErr = (err) => {
     console.error(err);
     state.error = err?.code === 'permission-denied' ? 'denied' : (err?.message || 'Erro ao carregar dados');
@@ -133,6 +139,15 @@ function startData() {
     state.categories = docs.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name, 'pt-BR'));
     state.loaded.categories = true;
     if (!docs.length && !meta.fromCache && !seeded) { seeded = true; seedCategories(); }
+    onDataChange();
+  }, onErr));
+  unsubs.push(store.watch('lists', (docs, meta) => {
+    state.lists = docs.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name, 'pt-BR'));
+    state.loaded.lists = true;
+    if (!docs.some((l) => l.id === DEFAULT_LIST.id) && !meta.fromCache && !listsSeeded) {
+      listsSeeded = true;
+      write(store.set('lists', DEFAULT_LIST.id, { name: DEFAULT_LIST.name, emoji: DEFAULT_LIST.emoji, order: 0, createdAt: Date.now() }));
+    }
     onDataChange();
   }, onErr));
   unsubs.push(store.watch('items', (docs) => {
@@ -187,6 +202,23 @@ function neededPatch(needed) {
 const storeKey = (s) => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mercado';
 const priceList = (i) => Object.values(i?.prices || {}).filter((p) => p && p.cents > 0).sort((a, b) => a.cents - b.cents);
 
+// Listas: itens sem listId pertencem à lista padrão (Mercado).
+const itemListId = (i) => i.listId || DEFAULT_LIST.id;
+function allLists() {
+  const has = state.lists.some((l) => l.id === DEFAULT_LIST.id);
+  return has ? state.lists : [DEFAULT_LIST, ...state.lists];
+}
+function currentList() {
+  const lists = allLists();
+  return lists.find((l) => l.id === state.listId) || lists.find((l) => l.id === DEFAULT_LIST.id) || DEFAULT_LIST;
+}
+const listItems = (lid = currentList().id) => state.items.filter((i) => itemListId(i) === lid);
+function setList(id) {
+  state.listId = id;
+  LS.set('listId', id);
+  state.search = '';
+}
+
 // ---------------------------------------------------------------- shell
 function mountShell() {
   if (shellMounted) return;
@@ -235,7 +267,7 @@ function updateChrome() {
 
 function onDataChange() {
   if (!shellMounted) return;
-  if (state.tab === 'lista' && $('#list-body')) { renderListHead(); renderListBody(); updateChrome(); }
+  if (state.tab === 'lista' && $('#list-body')) { renderListSwitch(); renderListHead(); renderListBody(); updateChrome(); }
   else renderView();
 }
 
@@ -260,6 +292,7 @@ function renderView() {
 // ---------------------------------------------------------------- LISTA
 function renderLista(view) {
   view.innerHTML = `
+    <nav class="list-switch" id="list-switch" aria-label="Listas"></nav>
     <section class="list-head" id="list-head"></section>
     <label class="search">
       ${icon('search', 18)}
@@ -280,16 +313,32 @@ function renderLista(view) {
       if (!matches) openItemSheet({ name: input.value.trim() });
     }
   });
+  renderListSwitch();
   renderListHead();
   renderListBody();
+}
+
+function renderListSwitch() {
+  const nav = $('#list-switch');
+  if (!nav) return;
+  const cur = currentList();
+  nav.innerHTML = allLists().map((l) => {
+    const n = state.items.filter((i) => i.needed && itemListId(i) === l.id).length;
+    const on = l.id === cur.id;
+    return `<button class="ls-chip ${on ? 'active' : ''}" data-action="${on ? 'edit-list' : 'pick-list'}" data-id="${l.id}" aria-pressed="${on}">
+      <span class="ls-emoji">${esc(l.emoji || '📋')}</span><span class="ls-name">${esc(l.name)}</span>${n ? `<i class="ls-count">${n}</i>` : ''}${on ? `<span class="ls-edit">${icon('edit', 13)}</span>` : ''}
+    </button>`;
+  }).join('') + `<button class="ls-chip add" data-action="add-list" aria-label="Nova lista">${icon('plus', 16)} Nova lista</button>`;
+  nav.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function renderListHead() {
   const head = $('#list-head');
   if (!head) return;
-  const needed = state.items.filter((i) => i.needed).length;
-  const total = state.items.length;
-  const freqCount = state.items.filter((i) => i.frequent).length;
+  const items = listItems();
+  const needed = items.filter((i) => i.needed).length;
+  const total = items.length;
+  const freqCount = items.filter((i) => i.frequent).length;
   head.innerHTML = `
     <div class="hero">
       <div>
@@ -309,7 +358,7 @@ function renderListHead() {
 
 function visibleItems() {
   const q = norm(state.search);
-  return state.items.filter((i) => (q ? norm(i.name).includes(q) : (state.filter === 'todos' || i.needed)));
+  return listItems().filter((i) => (q ? norm(i.name).includes(q) : (state.filter === 'todos' || i.needed)));
 }
 
 function renderListBody() {
@@ -318,19 +367,22 @@ function renderListBody() {
   if (!state.loaded.items || !state.loaded.categories) { body.innerHTML = skeleton(); return; }
 
   const q = state.search.trim();
+  const list = currentList();
+  const isDefault = list.id === DEFAULT_LIST.id;
+  const all = listItems(list.id);
   const items = visibleItems();
   const catIds = new Set(state.categories.map((c) => c.id));
   const groups = [...state.categories, { id: '_outros', name: 'Outros', emoji: '📦' }].map((c) => ({
     cat: c,
     items: items.filter((i) => (c.id === '_outros' ? !catIds.has(i.categoryId) : i.categoryId === c.id)),
-    all: state.items.filter((i) => (c.id === '_outros' ? !catIds.has(i.categoryId) : i.categoryId === c.id)),
+    all: all.filter((i) => (c.id === '_outros' ? !catIds.has(i.categoryId) : i.categoryId === c.id)),
   }));
 
   // Estados vazios
-  if (!state.items.length && !q) {
+  if (!all.length && !q) {
     body.innerHTML = `<div class="empty">
-      <div class="empty-ico">🛒</div><h3>A lista está vazia</h3>
-      <p class="muted">Cadastre os produtos que vocês costumam comprar. Depois é só marcar o que está faltando.</p>
+      <div class="empty-ico">${esc(list.emoji || '🛒')}</div><h3>${isDefault ? 'A lista está vazia' : `A lista “${esc(list.name)}” está vazia`}</h3>
+      <p class="muted">${isDefault ? 'Cadastre os produtos que vocês costumam comprar. Depois é só marcar o que está faltando.' : 'Adicione o que vocês precisam comprar para esta lista.'}</p>
       <button class="btn primary" data-action="add-item">${icon('plus', 18)} Adicionar primeiro item</button></div>`;
     return;
   }
@@ -342,7 +394,7 @@ function renderListBody() {
   }
   if (!q && state.filter === 'faltando' && !items.length) {
     body.innerHTML = `<div class="empty">
-      <div class="empty-ico">🎉</div><h3>Nada faltando!</h3>
+      <div class="empty-ico">🎉</div><h3>Nada faltando${isDefault ? '' : ` em “${esc(list.name)}”`}!</h3>
       <p class="muted">Tudo comprado. Que tal registrar quanto foi a compra?</p>
       <div class="btn-row">
         <button class="btn primary" data-action="add-purchase">${icon('receipt', 18)} Registrar compra</button>
@@ -351,7 +403,7 @@ function renderListBody() {
     return;
   }
 
-  const showEmptyCats = !q && state.filter === 'todos';
+  const showEmptyCats = !q && state.filter === 'todos' && isDefault;
   body.innerHTML = groups
     .filter((g) => g.items.length || (showEmptyCats && g.cat.id !== '_outros'))
     .map((g) => {
@@ -415,7 +467,10 @@ function toggleItem(id) {
 function openItemSheet({ id, name = '', categoryId } = {}) {
   const editing = id ? state.items.find((i) => i.id === id) : null;
   const cats = state.categories;
-  const selected = editing?.categoryId || categoryId || LS.get('lastCat', cats[0]?.id);
+  const lists = allLists();
+  const selList = editing ? itemListId(editing) : currentList().id;
+  const lastCatKey = selList === DEFAULT_LIST.id ? 'lastCat' : `lastCat:${selList}`;
+  const selected = editing?.categoryId || categoryId || LS.get(lastCatKey, cats[0]?.id);
   openSheet(`
     <form class="sheet-body" autocomplete="off">
       <h2>${editing ? 'Editar item' : 'Novo item'}</h2>
@@ -423,6 +478,11 @@ function openItemSheet({ id, name = '', categoryId } = {}) {
         <input name="name" required maxlength="60" placeholder="Ex.: Banana, Fralda, Arroz…" value="${esc(editing?.name ?? name)}" enterkeyhint="done"></label>
       <label class="field"><span>Quantidade <em>(opcional)</em></span>
         <input name="qty" maxlength="30" placeholder="Ex.: 2 kg, 1 pacote, 6 un." value="${esc(editing?.qty || '')}"></label>
+      ${lists.length > 1 ? `<div class="field"><span>Lista</span>
+        <div class="chips">${lists.map((l) => `
+          <label class="chip"><input type="radio" name="list" value="${l.id}" ${l.id === selList ? 'checked' : ''}><span>${esc(l.emoji || '📋')} ${esc(l.name)}</span></label>`).join('')}
+        </div>
+      </div>` : ''}
       <div class="field"><span>Categoria</span>
         <div class="chips">${cats.map((c) => `
           <label class="chip"><input type="radio" name="cat" value="${c.id}" ${c.id === selected ? 'checked' : ''}><span>${esc(c.emoji)} ${esc(c.name)}</span></label>`).join('')}
@@ -467,21 +527,26 @@ function openItemSheet({ id, name = '', categoryId } = {}) {
       const cat = form.cat.value || cats[0]?.id || '';
       const needed = form.needed.checked;
       const frequent = form.frequent.checked;
+      const listId = form.list?.value || selList;
       if (!nm) return;
       const now = Date.now();
       if (editing) {
         const neededFields = needed !== !!editing.needed ? neededPatch(needed) : { updatedAt: now, updatedBy: by(state.user) };
-        write(store.update('items', editing.id, { name: nm, qty, categoryId: cat, frequent, ...neededFields }));
+        write(store.update('items', editing.id, { name: nm, qty, categoryId: cat, listId, frequent, ...neededFields }));
         close();
+        if (listId !== itemListId(editing)) {
+          const dest = lists.find((l) => l.id === listId);
+          toast(`“${nm}” movido para ${dest ? dest.name : 'outra lista'}`);
+        }
         return;
       }
-      LS.set('lastCat', cat);
-      const dup = state.items.find((i) => norm(i.name) === norm(nm));
+      LS.set(listId === DEFAULT_LIST.id ? 'lastCat' : `lastCat:${listId}`, cat);
+      const dup = state.items.find((i) => itemListId(i) === listId && norm(i.name) === norm(nm));
       if (dup) {
         write(store.update('items', dup.id, { ...(dup.needed ? {} : neededPatch(true)), ...(qty ? { qty } : {}), ...(frequent ? { frequent } : {}), updatedAt: now }));
         flash(msg, `“${dup.name}” já existia — marcado para comprar.`);
       } else {
-        write(store.set('items', store.newId('items'), { name: nm, qty, categoryId: cat, frequent, prices: {}, createdAt: now, ...neededPatch(needed) }));
+        write(store.set('items', store.newId('items'), { name: nm, qty, categoryId: cat, listId, frequent, prices: {}, createdAt: now, ...neededPatch(needed) }));
         flash(msg, `“${nm}” adicionado ✓`);
       }
       form.name.value = '';
@@ -502,7 +567,7 @@ function flash(el, text) {
 
 // ---------------------------------------------------------------- FREQUENTES
 function openFrequentSheet() {
-  const freq = state.items.filter((i) => i.frequent);
+  const freq = listItems().filter((i) => i.frequent);
   const catName = (id) => state.categories.find((c) => c.id === id);
   if (!freq.length) {
     openSheet(`<div class="sheet-body">
@@ -980,6 +1045,22 @@ function renderAjustes(view) {
     </section>
 
     <section class="card">
+      <div class="card-title row">Listas <button class="btn ghost sm" data-action="add-list">${icon('plus', 16)} Nova</button></div>
+      <ul class="cat-admin">
+        ${allLists().map((l, idx, arr) => {
+          const n = listItems(l.id).length;
+          return `<li>
+            <span class="cat-emoji">${esc(l.emoji || '📋')}</span>
+            <span class="cat-admin-name">${esc(l.name)}<small>${n} ${n === 1 ? 'item' : 'itens'}${l.id === DEFAULT_LIST.id ? ' · principal' : ''}</small></span>
+            <button class="icon-btn" data-action="list-move" data-id="${l.id}" data-d="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Subir">${icon('up', 18)}</button>
+            <button class="icon-btn" data-action="list-move" data-id="${l.id}" data-d="1" ${idx === arr.length - 1 ? 'disabled' : ''} aria-label="Descer">${icon('down', 18)}</button>
+            <button class="icon-btn" data-action="edit-list" data-id="${l.id}" aria-label="Editar">${icon('edit', 18)}</button>
+          </li>`;
+        }).join('')}
+      </ul>
+    </section>
+
+    <section class="card">
       <div class="card-title row">Categorias <button class="btn ghost sm" data-action="add-category">${icon('plus', 16)} Nova</button></div>
       <ul class="cat-admin">
         ${state.categories.map((c, idx) => `
@@ -1056,6 +1137,93 @@ function openCategorySheet(id) {
       close();
     });
   });
+}
+
+function openListSheet(id) {
+  const editing = id ? allLists().find((l) => l.id === id) : null;
+  const isDefault = editing?.id === DEFAULT_LIST.id;
+  const itemCount = editing ? listItems(editing.id).length : 0;
+  const existing = new Set(allLists().map((l) => norm(l.name)));
+  const sugg = LIST_SUGGESTIONS.filter(([, n]) => !existing.has(norm(n)));
+  openSheet(`
+    <form class="sheet-body" autocomplete="off">
+      <h2>${editing ? 'Editar lista' : 'Nova lista'}</h2>
+      ${!editing && sugg.length ? `<div class="chips small">${sugg.map(([e, n]) => `<button type="button" class="chip-btn" data-sugg="${esc(e)}|${esc(n)}">${e} ${esc(n)}</button>`).join('')}</div>` : ''}
+      <div class="grid-emoji">
+        <label class="field emoji-field"><span>Ícone</span><input name="emoji" maxlength="8" value="${esc(editing?.emoji || '📋')}"></label>
+        <label class="field"><span>Nome da lista</span><input name="name" required maxlength="30" placeholder="Ex.: Natal, Benício, Festa" value="${esc(editing?.name || '')}"></label>
+      </div>
+      <div class="emoji-grid">${LIST_EMOJIS.map((e) => `<button type="button" data-emoji="${e}">${e}</button>`).join('')}</div>
+      ${isDefault ? '<p class="muted small">Esta é a lista principal. Ela pode ser renomeada, mas não excluída.</p>' : ''}
+      <p class="form-msg error" hidden></p>
+      <div class="sheet-actions">
+        ${editing && !isDefault ? `<button type="button" class="btn danger ghost" data-s="delete">${icon('trash', 18)}</button>` : ''}
+        <button type="button" class="btn ghost" data-s="cancel">Cancelar</button>
+        <button type="submit" class="btn primary">${editing ? 'Salvar' : 'Criar lista'}</button>
+      </div>
+    </form>`, (root, close) => {
+    const form = $('form', root);
+    const msg = $('.form-msg', root);
+    if (!editing) setTimeout(() => form.name.focus(), 250);
+    root.querySelectorAll('[data-emoji]').forEach((b) => b.addEventListener('click', () => { form.emoji.value = b.dataset.emoji; }));
+    root.querySelectorAll('[data-sugg]').forEach((b) => b.addEventListener('click', () => {
+      const [e, n] = b.dataset.sugg.split('|');
+      form.emoji.value = e;
+      form.name.value = n;
+    }));
+    $('[data-s=cancel]', root).onclick = close;
+    $('[data-s=delete]', root)?.addEventListener('click', async () => {
+      const message = itemCount
+        ? `A lista “${editing.name}” e os ${itemCount} ${itemCount === 1 ? 'item' : 'itens'} dela serão excluídos.`
+        : `A lista “${editing.name}” será excluída.`;
+      if (await confirmSheet({ title: 'Excluir lista?', message, ok: 'Excluir', danger: true })) {
+        const ops = [{ type: 'delete', coll: 'lists', id: editing.id }];
+        listItems(editing.id).forEach((i) => ops.push({ type: 'delete', coll: 'items', id: i.id }));
+        write(store.batch(ops));
+        if (state.listId === editing.id) setList(DEFAULT_LIST.id);
+        close();
+        toast('Lista excluída');
+      }
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = form.name.value.trim().replace(/\s+/g, ' ');
+      const emoji = form.emoji.value.trim() || '📋';
+      if (!name) return;
+      const clash = allLists().find((l) => l.id !== editing?.id && norm(l.name) === norm(name));
+      if (clash) { flash(msg, `Já existe uma lista chamada “${clash.name}”.`); return; }
+      if (editing) {
+        const exists = state.lists.some((l) => l.id === editing.id);
+        write(exists
+          ? store.update('lists', editing.id, { name, emoji })
+          : store.set('lists', editing.id, { name, emoji, order: 0, createdAt: Date.now() }));
+        close();
+        return;
+      }
+      const order = Math.max(0, ...allLists().map((l) => l.order ?? 0)) + 1;
+      const lid = store.newId('lists');
+      write(store.set('lists', lid, { name, emoji, order, createdAt: Date.now(), createdBy: by(state.user) }));
+      setList(lid);
+      state.filter = 'todos';
+      LS.set('filter', 'todos');
+      close();
+      toast(`Lista “${name}” criada ✓`);
+      if (state.tab !== 'lista') { state.tab = 'lista'; LS.set('tab', 'lista'); }
+      renderView();
+      setTimeout(() => openItemSheet(), 260);
+    });
+  });
+}
+
+function moveList(id, d) {
+  const list = [...allLists()];
+  const i = list.findIndex((l) => l.id === id);
+  const j = i + d;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  write(store.batch(list.map((l, k) => (state.lists.some((x) => x.id === l.id)
+    ? { type: 'update', coll: 'lists', id: l.id, data: { order: k } }
+    : { type: 'set', coll: 'lists', id: l.id, data: { name: l.name, emoji: l.emoji, order: k, createdAt: Date.now() } }))));
 }
 
 function moveCategory(id, d) {
@@ -1232,6 +1400,13 @@ function onClick(e) {
     case 'export-csv': exportCsv(state.year); break;
     case 'frequent': openFrequentSheet(); break;
     case 'price-item': openPriceSheet(el.dataset.id); break;
+    case 'pick-list':
+      setList(el.dataset.id);
+      renderView();
+      break;
+    case 'add-list': openListSheet(); break;
+    case 'edit-list': openListSheet(el.dataset.id); break;
+    case 'list-move': moveList(el.dataset.id, Number(el.dataset.d)); break;
     case 'add-category': openCategorySheet(); break;
     case 'edit-category': openCategorySheet(el.dataset.id); break;
     case 'cat-move': moveCategory(el.dataset.id, Number(el.dataset.d)); break;
